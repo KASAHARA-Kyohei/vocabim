@@ -176,7 +176,7 @@ impl App {
 
     pub fn rank(&self) -> Rank {
         let initial_points = self.stats.got_it * 10 + self.stats.hard * 5;
-        Rank::from_initial_points(initial_points, self.total_words * 10)
+        Rank::from_initial_points(initial_points, self.completed_main * 10)
     }
 
     pub fn next(&mut self) {
@@ -232,6 +232,20 @@ impl App {
 
     pub fn restart(&mut self) {
         self.restart_with_rng(&mut rand::rng());
+    }
+
+    pub fn finish(&mut self) -> bool {
+        if self.phase == SessionPhase::Complete {
+            return false;
+        }
+
+        self.words.clear();
+        self.retry_words.clear();
+        self.index = 0;
+        self.show_answer = false;
+        self.phase = SessionPhase::Complete;
+        self.stats.combo = 0;
+        true
     }
 
     fn restart_with_rng<R: Rng + ?Sized>(&mut self, rng: &mut R) {
@@ -376,6 +390,39 @@ mod tests {
         assert_eq!(Rank::from_initial_points(74, 100), Rank::B);
         assert_eq!(Rank::from_initial_points(60, 100), Rank::B);
         assert_eq!(Rank::from_initial_points(59, 100), Rank::C);
+    }
+
+    #[test]
+    fn finish_during_main_shows_results_for_answered_words_only() {
+        let mut app = App::new(vec![word("one"), word("two"), word("three")]);
+        reveal_and_rate(&mut app, Rating::GotIt);
+
+        assert!(app.finish());
+        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert_eq!(app.completed(), 1);
+        assert_eq!(app.rank(), Rank::S);
+        assert!(!app.show_answer());
+    }
+
+    #[test]
+    fn finish_during_retry_discards_remaining_retries() {
+        let mut app = App::new(vec![word("again")]);
+        reveal_and_rate(&mut app, Rating::Again);
+        assert_eq!(app.phase(), SessionPhase::Retry);
+
+        assert!(app.finish());
+        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert_eq!(app.completed(), 1);
+        assert!(!app.finish());
+    }
+
+    #[test]
+    fn finish_before_answering_has_c_rank() {
+        let mut app = App::new(vec![word("one"), word("two")]);
+
+        assert!(app.finish());
+        assert_eq!(app.completed(), 0);
+        assert_eq!(app.rank(), Rank::C);
     }
 
     #[test]

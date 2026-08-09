@@ -228,6 +228,7 @@ fn results_text(app: &App) -> Text<'static> {
         Line::default(),
         result_line("Rank", app.rank().label().to_owned()),
         result_line("Score", stats.score().to_string()),
+        result_line("Answered", format!("{} / {}", app.completed(), app.len())),
         result_line("Got it", stats.got_it().to_string()),
         result_line("Hard", stats.hard().to_string()),
         result_line("Again", stats.again().to_string()),
@@ -258,6 +259,9 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
             key_span("j/k"),
             description_span(" move"),
             separator(),
+            key_span("f"),
+            description_span(" finish"),
+            separator(),
             key_span("q"),
             description_span(" quit"),
         ]),
@@ -267,6 +271,9 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
             separator(),
             key_span("Space"),
             description_span(" show answer"),
+            separator(),
+            key_span("f"),
+            description_span(" finish"),
             separator(),
             key_span("q"),
             description_span(" quit"),
@@ -358,6 +365,7 @@ mod tests {
             "QUESTION",
             "attendee",
             "[Space] show answer",
+            "[f] finish",
         ] {
             assert!(text.contains(expected), "missing {expected}");
         }
@@ -374,6 +382,7 @@ mod tests {
         assert!(text.contains("[1] Again"));
         assert!(text.contains("[2] Hard"));
         assert!(text.contains("[3] Got it"));
+        assert!(text.contains("[f] finish"));
         for expected in [
             "出席者、参加者",
             "品詞: 名詞",
@@ -425,11 +434,26 @@ mod tests {
         for expected in [
             "Rank        S",
             "Score       10",
+            "Answered    1 / 1",
             "Got it      1",
             "Max combo   1",
         ] {
             assert!(results.contains(expected), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn early_finish_shows_partial_result_count() {
+        let mut app = App::new(vec![word(), word()]);
+        app.toggle_answer();
+        app.rate(Rating::GotIt);
+        app.finish();
+
+        let text = rendered_text(&app);
+        let results = results_text(&app).to_string();
+        assert!(text.contains("SESSION COMPLETE"));
+        assert!(results.contains("Answered    1 / 2"));
+        assert!(results.contains("Rank        S"));
     }
 
     #[test]

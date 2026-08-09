@@ -100,6 +100,9 @@ fn tui_event_loop(
                 KeyCode::Char('3') => {
                     app.rate(Rating::GotIt);
                 }
+                KeyCode::Char('f') => {
+                    app.finish();
+                }
                 KeyCode::Char('r') if app.phase() == SessionPhase::Complete => app.restart(),
                 KeyCode::Char('q') => return Ok(()),
                 _ => {}
