@@ -25,6 +25,14 @@ impl App {
         self.show_answer
     }
 
+    pub fn position(&self) -> usize {
+        self.index + 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.words.len()
+    }
+
     pub fn next(&mut self) {
         self.index = (self.index + 1) % self.words.len();
         self.show_answer = false;
@@ -79,5 +87,20 @@ mod tests {
         assert!(!app.show_answer());
         app.toggle_answer();
         assert!(app.show_answer());
+    }
+
+    #[test]
+    fn position_reports_one_based_progress() {
+        let mut app = App::new(vec![word("first"), word("second")]);
+        assert_eq!((app.position(), app.len()), (1, 2));
+
+        app.next();
+        assert_eq!((app.position(), app.len()), (2, 2));
+
+        app.next();
+        assert_eq!((app.position(), app.len()), (1, 2));
+
+        app.previous();
+        assert_eq!((app.position(), app.len()), (2, 2));
     }
 }

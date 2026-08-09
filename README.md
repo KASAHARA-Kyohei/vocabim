@@ -79,6 +79,8 @@ cargo run
 
 単語の先頭・末尾では、反対側へ循環します。次の単語へ移動すると答えは再び非表示になります。
 
+画面上部には現在位置と全単語数を表示します。答えには意味・品詞・重要度・例文・一言コメントのうち、Notionに登録済みの項目だけを表示します。
+
 ## SQLiteの保存場所
 
 - macOS: `~/Library/Application Support/vocabim/vocabim.sqlite3`
