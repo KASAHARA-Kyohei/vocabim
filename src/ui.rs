@@ -6,12 +6,13 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Wrap},
 };
 
-use crate::app::App;
+use crate::app::{App, SessionPhase};
 
 const PRIMARY: Color = Color::Cyan;
 const SUCCESS: Color = Color::Green;
 const LABEL: Color = Color::Yellow;
 const MUTED: Color = Color::DarkGray;
+const DANGER: Color = Color::Red;
 
 pub fn render(frame: &mut Frame, app: &App) {
     let layout = Layout::default()
@@ -25,14 +26,19 @@ pub fn render(frame: &mut Frame, app: &App) {
         .split(frame.area());
 
     render_header(frame, layout[0], app);
-    render_card(frame, centered_card(layout[1]), app);
+    let card = centered_card(layout[1]);
+    if app.phase() == SessionPhase::Complete {
+        render_results(frame, card, app);
+    } else {
+        render_card(frame, card, app);
+    }
     render_footer(frame, layout[2], app);
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let header = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(1), Constraint::Length(14)])
+        .constraints([Constraint::Length(8), Constraint::Min(1)])
         .split(area);
 
     frame.render_widget(
@@ -44,12 +50,23 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     );
     frame.render_widget(
         Paragraph::new(Line::from(vec![
+            Span::styled("DONE ", Style::default().fg(MUTED)),
             Span::styled(
-                app.position().to_string(),
+                app.completed().to_string(),
                 Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD),
             ),
             Span::styled(" / ", Style::default().fg(MUTED)),
             Span::styled(app.len().to_string(), Style::default().fg(SUCCESS)),
+            Span::styled("   SCORE ", Style::default().fg(MUTED)),
+            Span::styled(
+                app.stats().score().to_string(),
+                Style::default().fg(LABEL).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("   COMBO x", Style::default().fg(MUTED)),
+            Span::styled(
+                app.stats().combo().to_string(),
+                Style::default().fg(PRIMARY).add_modifier(Modifier::BOLD),
+            ),
         ]))
         .alignment(Alignment::Right),
         header[1],
@@ -75,10 +92,16 @@ fn render_question(frame: &mut Frame, area: Rect, app: &App) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
         .split(area);
+    let (state, color) = match app.phase() {
+        SessionPhase::Main => ("QUESTION", PRIMARY),
+        SessionPhase::Retry => ("RETRY QUESTION", LABEL),
+        SessionPhase::Complete => unreachable!(),
+    };
+
     frame.render_widget(
         Paragraph::new(Span::styled(
-            "QUESTION",
-            Style::default().fg(PRIMARY).add_modifier(Modifier::BOLD),
+            state,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
         ))
         .alignment(Alignment::Center),
         layout[0],
@@ -104,10 +127,15 @@ fn render_answer(frame: &mut Frame, area: Rect, app: &App) {
         ])
         .split(area);
     let word = app.word();
+    let state = if app.phase() == SessionPhase::Retry {
+        "RETRY ANSWER"
+    } else {
+        "ANSWER"
+    };
 
     frame.render_widget(
         Paragraph::new(Span::styled(
-            "ANSWER",
+            state,
             Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD),
         ))
         .alignment(Alignment::Center),
@@ -167,34 +195,103 @@ fn labelled_line(label: &str, value: &str) -> Line<'static> {
     ])
 }
 
-fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
-    let answer_action = if app.show_answer() {
-        "hide answer"
-    } else {
-        "show answer"
+fn render_results(frame: &mut Frame, area: Rect, app: &App) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(SUCCESS));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    frame.render_widget(
+        Paragraph::new(results_text(app))
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: false }),
+        inner,
+    );
+}
+
+fn results_text(app: &App) -> Text<'static> {
+    let stats = app.stats();
+    let result_line = |label: &str, value: String| {
+        Line::from(vec![
+            Span::styled(format!("{label:<12}"), Style::default().fg(MUTED)),
+            Span::styled(value, Style::default().add_modifier(Modifier::BOLD)),
+        ])
+        .alignment(Alignment::Center)
     };
-    let line = Line::from(vec![
-        key_span("j/k"),
-        description_span(" move"),
-        Span::styled("   ", Style::default().fg(MUTED)),
-        key_span("Space"),
-        description_span(format!(" {answer_action}")),
-        Span::styled("   ", Style::default().fg(MUTED)),
-        key_span("q"),
-        description_span(" quit"),
-    ]);
+
+    Text::from(vec![
+        Line::from(Span::styled(
+            "SESSION COMPLETE",
+            Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD),
+        ))
+        .alignment(Alignment::Center),
+        Line::default(),
+        result_line("Rank", app.rank().label().to_owned()),
+        result_line("Score", stats.score().to_string()),
+        result_line("Got it", stats.got_it().to_string()),
+        result_line("Hard", stats.hard().to_string()),
+        result_line("Again", stats.again().to_string()),
+        result_line("Recovered", stats.recovered().to_string()),
+        result_line("Max combo", stats.max_combo().to_string()),
+    ])
+}
+
+fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
+    let line = match (app.phase(), app.show_answer()) {
+        (SessionPhase::Complete, _) => Line::from(vec![
+            key_span("r"),
+            description_span(" new session"),
+            separator(),
+            key_span("q"),
+            description_span(" quit"),
+        ]),
+        (_, true) => Line::from(vec![
+            colored_key_span("1", DANGER),
+            description_span(" Again"),
+            separator(),
+            colored_key_span("2", LABEL),
+            description_span(" Hard"),
+            separator(),
+            colored_key_span("3", SUCCESS),
+            description_span(" Got it"),
+            separator(),
+            key_span("j/k"),
+            description_span(" move"),
+            separator(),
+            key_span("q"),
+            description_span(" quit"),
+        ]),
+        (_, false) => Line::from(vec![
+            key_span("j/k"),
+            description_span(" move"),
+            separator(),
+            key_span("Space"),
+            description_span(" show answer"),
+            separator(),
+            key_span("q"),
+            description_span(" quit"),
+        ]),
+    };
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
 }
 
 fn key_span(key: &str) -> Span<'static> {
+    colored_key_span(key, LABEL)
+}
+
+fn colored_key_span(key: &str, color: Color) -> Span<'static> {
     Span::styled(
         format!("[{key}]"),
-        Style::default().fg(LABEL).add_modifier(Modifier::BOLD),
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
     )
 }
 
 fn description_span(description: impl Into<String>) -> Span<'static> {
     Span::styled(description.into(), Style::default().fg(MUTED))
+}
+
+fn separator() -> Span<'static> {
+    Span::styled("   ", Style::default().fg(MUTED))
 }
 
 fn centered_card(area: Rect) -> Rect {
@@ -214,7 +311,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
-    use crate::db::Word;
+    use crate::{app::Rating, db::Word};
 
     fn word() -> Word {
         Word {
@@ -249,13 +346,15 @@ mod tests {
     }
 
     #[test]
-    fn question_screen_shows_progress_state_word_and_key_hints() {
+    fn question_screen_shows_session_status_word_and_key_hints() {
         let app = App::new(vec![word()]);
         let text = rendered_text(&app);
 
         for expected in [
             "vocabim",
-            "1 / 1",
+            "DONE 0 / 1",
+            "SCORE 0",
+            "COMBO x0",
             "QUESTION",
             "attendee",
             "[Space] show answer",
@@ -265,13 +364,16 @@ mod tests {
     }
 
     #[test]
-    fn answer_screen_shows_all_available_metadata() {
+    fn answer_screen_shows_metadata_and_rating_keys() {
         let mut app = App::new(vec![word()]);
         app.toggle_answer();
         let text = rendered_text(&app);
         let answer = answer_text(&app).to_string();
 
         assert!(text.contains("ANSWER"));
+        assert!(text.contains("[1] Again"));
+        assert!(text.contains("[2] Hard"));
+        assert!(text.contains("[3] Got it"));
         for expected in [
             "出席者、参加者",
             "品詞: 名詞",
@@ -298,6 +400,36 @@ mod tests {
         assert!(!text.contains("重要度:"));
         assert!(!text.contains("Example:"));
         assert!(!text.contains("Comment:"));
+    }
+
+    #[test]
+    fn retry_screen_is_distinct_from_main_round() {
+        let mut app = App::new(vec![word()]);
+        app.toggle_answer();
+        app.rate(Rating::Again);
+
+        assert_eq!(app.phase(), SessionPhase::Retry);
+        assert!(rendered_text(&app).contains("RETRY QUESTION"));
+    }
+
+    #[test]
+    fn result_screen_shows_breakdown_and_restart_hint() {
+        let mut app = App::new(vec![word()]);
+        app.toggle_answer();
+        app.rate(Rating::GotIt);
+        let text = rendered_text(&app);
+        let results = results_text(&app).to_string();
+
+        assert!(text.contains("SESSION COMPLETE"));
+        assert!(text.contains("[r] new session"));
+        for expected in [
+            "Rank        S",
+            "Score       10",
+            "Got it      1",
+            "Max combo   1",
+        ] {
+            assert!(results.contains(expected), "missing {expected}");
+        }
     }
 
     #[test]
