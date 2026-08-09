@@ -2,20 +2,141 @@ use rand::{Rng, seq::SliceRandom};
 
 use crate::db::Word;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rating {
+    Again,
+    Hard,
+    GotIt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPhase {
+    Main,
+    Retry,
+    Complete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rank {
+    S,
+    A,
+    B,
+    C,
+}
+
+impl Rank {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::S => "S",
+            Self::A => "A",
+            Self::B => "B",
+            Self::C => "C",
+        }
+    }
+
+    fn from_initial_points(points: usize, maximum: usize) -> Self {
+        let percentage = points.saturating_mul(100) / maximum.max(1);
+        match percentage {
+            90.. => Self::S,
+            75..=89 => Self::A,
+            60..=74 => Self::B,
+            _ => Self::C,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SessionStats {
+    score: usize,
+    combo: usize,
+    max_combo: usize,
+    got_it: usize,
+    hard: usize,
+    again: usize,
+    recovered: usize,
+}
+
+impl SessionStats {
+    pub fn score(&self) -> usize {
+        self.score
+    }
+
+    pub fn combo(&self) -> usize {
+        self.combo
+    }
+
+    pub fn max_combo(&self) -> usize {
+        self.max_combo
+    }
+
+    pub fn got_it(&self) -> usize {
+        self.got_it
+    }
+
+    pub fn hard(&self) -> usize {
+        self.hard
+    }
+
+    pub fn again(&self) -> usize {
+        self.again
+    }
+
+    pub fn recovered(&self) -> usize {
+        self.recovered
+    }
+
+    fn record_initial(&mut self, rating: Rating) {
+        match rating {
+            Rating::Again => self.again += 1,
+            Rating::Hard => self.hard += 1,
+            Rating::GotIt => self.got_it += 1,
+        }
+    }
+
+    fn apply_score(&mut self, rating: Rating) {
+        match rating {
+            Rating::Again => self.combo = 0,
+            Rating::Hard => {
+                self.score += 5;
+                self.combo = 0;
+            }
+            Rating::GotIt => {
+                self.combo += 1;
+                let combo_bonus = self.combo.saturating_sub(1).min(5);
+                self.score += 10 + combo_bonus;
+                self.max_combo = self.max_combo.max(self.combo);
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct App {
+    all_words: Vec<Word>,
     words: Vec<Word>,
+    retry_words: Vec<Word>,
     index: usize,
+    total_words: usize,
+    completed_main: usize,
     show_answer: bool,
+    phase: SessionPhase,
+    stats: SessionStats,
 }
 
 impl App {
     pub fn new(words: Vec<Word>) -> Self {
         debug_assert!(!words.is_empty());
+        let total_words = words.len();
         Self {
+            all_words: words.clone(),
             words,
+            retry_words: Vec::new(),
             index: 0,
+            total_words,
+            completed_main: 0,
             show_answer: false,
+            phase: SessionPhase::Main,
+            stats: SessionStats::default(),
         }
     }
 
@@ -29,6 +150,7 @@ impl App {
     }
 
     pub fn word(&self) -> &Word {
+        debug_assert_ne!(self.phase, SessionPhase::Complete);
         &self.words[self.index]
     }
 
@@ -36,26 +158,105 @@ impl App {
         self.show_answer
     }
 
-    pub fn position(&self) -> usize {
-        self.index + 1
+    pub fn completed(&self) -> usize {
+        self.completed_main
     }
 
     pub fn len(&self) -> usize {
-        self.words.len()
+        self.total_words
+    }
+
+    pub fn phase(&self) -> SessionPhase {
+        self.phase
+    }
+
+    pub fn stats(&self) -> &SessionStats {
+        &self.stats
+    }
+
+    pub fn rank(&self) -> Rank {
+        let initial_points = self.stats.got_it * 10 + self.stats.hard * 5;
+        Rank::from_initial_points(initial_points, self.total_words * 10)
     }
 
     pub fn next(&mut self) {
+        if self.phase == SessionPhase::Complete {
+            return;
+        }
         self.index = (self.index + 1) % self.words.len();
         self.show_answer = false;
     }
 
     pub fn previous(&mut self) {
+        if self.phase == SessionPhase::Complete {
+            return;
+        }
         self.index = (self.index + self.words.len() - 1) % self.words.len();
         self.show_answer = false;
     }
 
     pub fn toggle_answer(&mut self) {
-        self.show_answer = !self.show_answer;
+        if self.phase != SessionPhase::Complete {
+            self.show_answer = !self.show_answer;
+        }
+    }
+
+    pub fn rate(&mut self, rating: Rating) -> bool {
+        if !self.show_answer || self.phase == SessionPhase::Complete {
+            return false;
+        }
+
+        let rated_word = self.words.remove(self.index);
+        self.show_answer = false;
+        self.stats.apply_score(rating);
+
+        match self.phase {
+            SessionPhase::Main => {
+                self.completed_main += 1;
+                self.stats.record_initial(rating);
+                if rating == Rating::Again {
+                    self.retry_words.push(rated_word);
+                }
+            }
+            SessionPhase::Retry => {
+                if rating != Rating::Again {
+                    self.stats.recovered += 1;
+                }
+            }
+            SessionPhase::Complete => unreachable!(),
+        }
+
+        self.advance_after_rating();
+        true
+    }
+
+    pub fn restart(&mut self) {
+        self.restart_with_rng(&mut rand::rng());
+    }
+
+    fn restart_with_rng<R: Rng + ?Sized>(&mut self, rng: &mut R) {
+        let mut words = self.all_words.clone();
+        words.shuffle(rng);
+        *self = Self::new(words);
+    }
+
+    fn advance_after_rating(&mut self) {
+        if !self.words.is_empty() {
+            if self.index == self.words.len() {
+                self.index = 0;
+            }
+            return;
+        }
+
+        if self.phase == SessionPhase::Main && !self.retry_words.is_empty() {
+            self.words = std::mem::take(&mut self.retry_words);
+            self.index = 0;
+            self.phase = SessionPhase::Retry;
+            self.stats.combo = 0;
+        } else {
+            self.index = 0;
+            self.phase = SessionPhase::Complete;
+        }
     }
 }
 
@@ -80,6 +281,11 @@ mod tests {
         }
     }
 
+    fn reveal_and_rate(app: &mut App, rating: Rating) {
+        app.toggle_answer();
+        assert!(app.rate(rating));
+    }
+
     #[test]
     fn navigation_wraps_and_hides_the_answer() {
         let mut app = App::new(vec![word("first"), word("second")]);
@@ -95,26 +301,95 @@ mod tests {
     }
 
     #[test]
-    fn answer_visibility_toggles() {
+    fn rating_requires_the_answer_to_be_visible() {
         let mut app = App::new(vec![word("only")]);
-        assert!(!app.show_answer());
-        app.toggle_answer();
-        assert!(app.show_answer());
+        assert!(!app.rate(Rating::GotIt));
+        assert_eq!(app.stats().score(), 0);
+        assert_eq!(app.phase(), SessionPhase::Main);
     }
 
     #[test]
-    fn position_reports_one_based_progress() {
-        let mut app = App::new(vec![word("first"), word("second")]);
-        assert_eq!((app.position(), app.len()), (1, 2));
+    fn scoring_applies_combo_bonus_and_resets_on_hard() {
+        let mut app = App::new(vec![word("one"), word("two"), word("three")]);
+        reveal_and_rate(&mut app, Rating::GotIt);
+        assert_eq!((app.stats().score(), app.stats().combo()), (10, 1));
 
-        app.next();
-        assert_eq!((app.position(), app.len()), (2, 2));
+        reveal_and_rate(&mut app, Rating::GotIt);
+        assert_eq!((app.stats().score(), app.stats().combo()), (21, 2));
 
-        app.next();
-        assert_eq!((app.position(), app.len()), (1, 2));
+        reveal_and_rate(&mut app, Rating::Hard);
+        assert_eq!((app.stats().score(), app.stats().combo()), (26, 0));
+        assert_eq!(app.stats().max_combo(), 2);
+        assert_eq!(app.phase(), SessionPhase::Complete);
+    }
 
-        app.previous();
-        assert_eq!((app.position(), app.len()), (2, 2));
+    #[test]
+    fn combo_bonus_is_capped_at_five_points() {
+        let mut app = App::new((0..8).map(|index| word(&index.to_string())).collect());
+        for _ in 0..8 {
+            reveal_and_rate(&mut app, Rating::GotIt);
+        }
+        assert_eq!(app.stats().score(), 105);
+        assert_eq!(app.stats().max_combo(), 8);
+    }
+
+    #[test]
+    fn again_word_is_retried_once_and_can_be_recovered() {
+        let mut app = App::new(vec![word("again"), word("hard")]);
+        reveal_and_rate(&mut app, Rating::Again);
+        reveal_and_rate(&mut app, Rating::Hard);
+
+        assert_eq!(app.phase(), SessionPhase::Retry);
+        assert_eq!(app.word().word, "again");
+        assert_eq!(app.stats().combo(), 0);
+
+        reveal_and_rate(&mut app, Rating::GotIt);
+        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert_eq!(app.stats().recovered(), 1);
+        assert_eq!(app.stats().score(), 15);
+        assert_eq!(
+            (
+                app.stats().again(),
+                app.stats().hard(),
+                app.stats().got_it()
+            ),
+            (1, 1, 0)
+        );
+    }
+
+    #[test]
+    fn retry_again_does_not_create_an_infinite_retry() {
+        let mut app = App::new(vec![word("again")]);
+        reveal_and_rate(&mut app, Rating::Again);
+        assert_eq!(app.phase(), SessionPhase::Retry);
+
+        reveal_and_rate(&mut app, Rating::Again);
+        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert_eq!(app.stats().recovered(), 0);
+    }
+
+    #[test]
+    fn rank_uses_only_initial_base_points() {
+        assert_eq!(Rank::from_initial_points(90, 100), Rank::S);
+        assert_eq!(Rank::from_initial_points(89, 100), Rank::A);
+        assert_eq!(Rank::from_initial_points(75, 100), Rank::A);
+        assert_eq!(Rank::from_initial_points(74, 100), Rank::B);
+        assert_eq!(Rank::from_initial_points(60, 100), Rank::B);
+        assert_eq!(Rank::from_initial_points(59, 100), Rank::C);
+    }
+
+    #[test]
+    fn restart_resets_session_and_shuffles_all_words() {
+        let mut app = App::new(vec![word("a"), word("b"), word("c"), word("d")]);
+        reveal_and_rate(&mut app, Rating::GotIt);
+        let mut rng = StdRng::seed_from_u64(42);
+        app.restart_with_rng(&mut rng);
+
+        assert_eq!(app.phase(), SessionPhase::Main);
+        assert_eq!(app.completed(), 0);
+        assert_eq!(app.stats().score(), 0);
+        assert_eq!(app.len(), 4);
+        assert_eq!(app.words.len(), 4);
     }
 
     #[test]

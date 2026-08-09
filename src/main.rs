@@ -13,7 +13,10 @@ use crossterm::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
-use crate::{app::App, db::Word};
+use crate::{
+    app::{App, Rating, SessionPhase},
+    db::Word,
+};
 
 fn main() {
     if let Err(error) = run() {
@@ -88,6 +91,16 @@ fn tui_event_loop(
                 KeyCode::Char('j') => app.next(),
                 KeyCode::Char('k') => app.previous(),
                 KeyCode::Char(' ') => app.toggle_answer(),
+                KeyCode::Char('1') => {
+                    app.rate(Rating::Again);
+                }
+                KeyCode::Char('2') => {
+                    app.rate(Rating::Hard);
+                }
+                KeyCode::Char('3') => {
+                    app.rate(Rating::GotIt);
+                }
+                KeyCode::Char('r') if app.phase() == SessionPhase::Complete => app.restart(),
                 KeyCode::Char('q') => return Ok(()),
                 _ => {}
             }
