@@ -74,7 +74,7 @@ fn tui_event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     words: Vec<Word>,
 ) -> Result<()> {
-    let mut app = App::new(words);
+    let mut app = App::new_shuffled(words);
 
     loop {
         terminal

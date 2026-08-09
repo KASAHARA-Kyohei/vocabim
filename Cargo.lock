@@ -2563,6 +2563,7 @@ dependencies = [
  "anyhow",
  "crossterm",
  "dirs",
+ "rand 0.10.2",
  "ratatui",
  "reqwest",
  "rusqlite",

@@ -1,3 +1,5 @@
+use rand::{Rng, seq::SliceRandom};
+
 use crate::db::Word;
 
 #[derive(Debug)]
@@ -15,6 +17,15 @@ impl App {
             index: 0,
             show_answer: false,
         }
+    }
+
+    pub fn new_shuffled(words: Vec<Word>) -> Self {
+        Self::new_shuffled_with_rng(words, &mut rand::rng())
+    }
+
+    fn new_shuffled_with_rng<R: Rng + ?Sized>(mut words: Vec<Word>, rng: &mut R) -> Self {
+        words.shuffle(rng);
+        Self::new(words)
     }
 
     pub fn word(&self) -> &Word {
@@ -50,6 +61,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use rand::{SeedableRng, rngs::StdRng};
+
     use super::*;
 
     fn word(spelling: &str) -> Word {
@@ -102,5 +115,34 @@ mod tests {
 
         app.previous();
         assert_eq!((app.position(), app.len()), (2, 2));
+    }
+
+    #[test]
+    fn shuffled_app_preserves_all_words_in_random_order() {
+        let words = vec![
+            word("alpha"),
+            word("bravo"),
+            word("charlie"),
+            word("delta"),
+            word("echo"),
+            word("foxtrot"),
+        ];
+        let original = words
+            .iter()
+            .map(|word| word.word.clone())
+            .collect::<Vec<_>>();
+        let mut rng = StdRng::seed_from_u64(42);
+
+        let app = App::new_shuffled_with_rng(words, &mut rng);
+        let shuffled = app
+            .words
+            .iter()
+            .map(|word| word.word.clone())
+            .collect::<Vec<_>>();
+
+        assert_ne!(shuffled, original);
+        let mut sorted = shuffled;
+        sorted.sort();
+        assert_eq!(sorted, original);
     }
 }
