@@ -31,10 +31,7 @@ pub fn fetch_words() -> Result<Vec<Word>> {
     let mut words = Vec::new();
 
     loop {
-        let mut body = json!({ "page_size": 100, "in_trash": false });
-        if let Some(cursor) = &cursor {
-            body["start_cursor"] = Value::String(cursor.clone());
-        }
+        let body = query_body(cursor.as_deref());
 
         let response = client
             .post(&url)
@@ -72,6 +69,14 @@ pub fn fetch_words() -> Result<Vec<Word>> {
     }
 
     Ok(words)
+}
+
+fn query_body(cursor: Option<&str>) -> Value {
+    let mut body = json!({ "page_size": 100 });
+    if let Some(cursor) = cursor {
+        body["start_cursor"] = Value::String(cursor.to_owned());
+    }
+    body
 }
 
 fn parse_page(page: &Value) -> Result<Word> {
@@ -266,5 +271,13 @@ mod tests {
         });
 
         assert!(parse_page(&page).is_err());
+    }
+
+    #[test]
+    fn query_body_uses_only_supported_pagination_fields() {
+        let body = query_body(Some("next-page"));
+        assert_eq!(body["page_size"], 100);
+        assert_eq!(body["start_cursor"], "next-page");
+        assert!(body.get("in_trash").is_none());
     }
 }
