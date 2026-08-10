@@ -174,6 +174,14 @@ impl App {
         &self.stats
     }
 
+    pub fn retry_remaining(&self) -> usize {
+        if self.phase == SessionPhase::Retry {
+            self.words.len()
+        } else {
+            0
+        }
+    }
+
     pub fn rank(&self) -> Rank {
         let initial_points = self.stats.got_it * 10 + self.stats.hard * 5;
         Rank::from_initial_points(initial_points, self.completed_main * 10)
@@ -208,19 +216,23 @@ impl App {
 
         let rated_word = self.words.remove(self.index);
         self.show_answer = false;
-        self.stats.apply_score(rating);
-
         match self.phase {
             SessionPhase::Main => {
+                self.stats.apply_score(rating);
                 self.completed_main += 1;
                 self.stats.record_initial(rating);
-                if rating == Rating::Again {
+                if rating != Rating::GotIt {
                     self.retry_words.push(rated_word);
                 }
             }
             SessionPhase::Retry => {
-                if rating != Rating::Again {
+                if rating == Rating::GotIt {
                     self.stats.recovered += 1;
+                } else {
+                    self.words.push(rated_word);
+                    if self.index == self.words.len() - 1 {
+                        self.index = 0;
+                    }
                 }
             }
             SessionPhase::Complete => unreachable!(),
@@ -334,7 +346,7 @@ mod tests {
         reveal_and_rate(&mut app, Rating::Hard);
         assert_eq!((app.stats().score(), app.stats().combo()), (26, 0));
         assert_eq!(app.stats().max_combo(), 2);
-        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert_eq!(app.phase(), SessionPhase::Retry);
     }
 
     #[test]
@@ -348,19 +360,31 @@ mod tests {
     }
 
     #[test]
-    fn again_word_is_retried_once_and_can_be_recovered() {
+    fn again_and_hard_words_are_retried_until_got_it() {
         let mut app = App::new(vec![word("again"), word("hard")]);
         reveal_and_rate(&mut app, Rating::Again);
         reveal_and_rate(&mut app, Rating::Hard);
 
         assert_eq!(app.phase(), SessionPhase::Retry);
         assert_eq!(app.word().word, "again");
+        assert_eq!(app.retry_remaining(), 2);
         assert_eq!(app.stats().combo(), 0);
+
+        reveal_and_rate(&mut app, Rating::Hard);
+        assert_eq!(app.word().word, "hard");
+        assert_eq!(app.retry_remaining(), 2);
+        assert_eq!(app.stats().score(), 5);
+        assert_eq!(app.completed(), 2);
+
+        reveal_and_rate(&mut app, Rating::GotIt);
+        assert_eq!(app.phase(), SessionPhase::Retry);
+        assert_eq!(app.retry_remaining(), 1);
+        assert_eq!(app.word().word, "again");
 
         reveal_and_rate(&mut app, Rating::GotIt);
         assert_eq!(app.phase(), SessionPhase::Complete);
-        assert_eq!(app.stats().recovered(), 1);
-        assert_eq!(app.stats().score(), 15);
+        assert_eq!(app.stats().recovered(), 2);
+        assert_eq!(app.stats().score(), 5);
         assert_eq!(
             (
                 app.stats().again(),
@@ -372,14 +396,18 @@ mod tests {
     }
 
     #[test]
-    fn retry_again_does_not_create_an_infinite_retry() {
+    fn retry_again_requeues_the_same_word_until_got_it() {
         let mut app = App::new(vec![word("again")]);
         reveal_and_rate(&mut app, Rating::Again);
         assert_eq!(app.phase(), SessionPhase::Retry);
 
         reveal_and_rate(&mut app, Rating::Again);
-        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert_eq!(app.phase(), SessionPhase::Retry);
         assert_eq!(app.stats().recovered(), 0);
+
+        reveal_and_rate(&mut app, Rating::GotIt);
+        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert_eq!(app.stats().recovered(), 1);
     }
 
     #[test]

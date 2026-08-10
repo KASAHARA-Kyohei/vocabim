@@ -48,27 +48,37 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
         )),
         header[0],
     );
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("DONE ", Style::default().fg(MUTED)),
+    let mut status = vec![
+        Span::styled("DONE ", Style::default().fg(MUTED)),
+        Span::styled(
+            app.completed().to_string(),
+            Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" / ", Style::default().fg(MUTED)),
+        Span::styled(app.len().to_string(), Style::default().fg(SUCCESS)),
+        Span::styled("   SCORE ", Style::default().fg(MUTED)),
+        Span::styled(
+            app.stats().score().to_string(),
+            Style::default().fg(LABEL).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("   COMBO x", Style::default().fg(MUTED)),
+        Span::styled(
+            app.stats().combo().to_string(),
+            Style::default().fg(PRIMARY).add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if app.phase() == SessionPhase::Retry {
+        status.extend([
+            Span::styled("   REVIEW ", Style::default().fg(MUTED)),
             Span::styled(
-                app.completed().to_string(),
-                Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" / ", Style::default().fg(MUTED)),
-            Span::styled(app.len().to_string(), Style::default().fg(SUCCESS)),
-            Span::styled("   SCORE ", Style::default().fg(MUTED)),
-            Span::styled(
-                app.stats().score().to_string(),
+                app.retry_remaining().to_string(),
                 Style::default().fg(LABEL).add_modifier(Modifier::BOLD),
             ),
-            Span::styled("   COMBO x", Style::default().fg(MUTED)),
-            Span::styled(
-                app.stats().combo().to_string(),
-                Style::default().fg(PRIMARY).add_modifier(Modifier::BOLD),
-            ),
-        ]))
-        .alignment(Alignment::Right),
+            Span::styled(" left", Style::default().fg(MUTED)),
+        ]);
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(status)).alignment(Alignment::Right),
         header[1],
     );
 }
@@ -418,7 +428,9 @@ mod tests {
         app.rate(Rating::Again);
 
         assert_eq!(app.phase(), SessionPhase::Retry);
-        assert!(rendered_text(&app).contains("RETRY QUESTION"));
+        let text = rendered_text(&app);
+        assert!(text.contains("RETRY QUESTION"));
+        assert!(text.contains("REVIEW 1 left"));
     }
 
     #[test]
