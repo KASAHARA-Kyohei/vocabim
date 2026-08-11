@@ -249,13 +249,20 @@ fn results_text(app: &App) -> Text<'static> {
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let line = match (app.phase(), app.show_answer()) {
-        (SessionPhase::Complete, _) => Line::from(vec![
-            key_span("r"),
-            description_span(" new session"),
-            separator(),
-            key_span("q"),
-            description_span(" quit"),
-        ]),
+        (SessionPhase::Complete, _) => {
+            let mut spans = Vec::new();
+            if app.can_review() {
+                spans.extend([key_span("v"), description_span(" review"), separator()]);
+            }
+            spans.extend([
+                key_span("r"),
+                description_span(" new session"),
+                separator(),
+                key_span("q"),
+                description_span(" quit"),
+            ]);
+            Line::from(spans)
+        }
         (_, true) => Line::from(vec![
             colored_key_span("1", DANGER),
             description_span(" Again"),
@@ -443,6 +450,7 @@ mod tests {
 
         assert!(text.contains("SESSION COMPLETE"));
         assert!(text.contains("[r] new session"));
+        assert!(!text.contains("[v] review"));
         for expected in [
             "Rank        S",
             "Score       10",
@@ -452,6 +460,18 @@ mod tests {
         ] {
             assert!(results.contains(expected), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn result_screen_offers_review_for_again_or_hard_words() {
+        let mut app = App::new(vec![word(), word()]);
+        app.toggle_answer();
+        app.rate(Rating::Hard);
+        app.finish();
+
+        let text = rendered_text(&app);
+        assert!(text.contains("SESSION COMPLETE"));
+        assert!(text.contains("[v] review"));
     }
 
     #[test]

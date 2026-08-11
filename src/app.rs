@@ -182,6 +182,10 @@ impl App {
         }
     }
 
+    pub fn can_review(&self) -> bool {
+        self.phase == SessionPhase::Complete && !self.retry_words.is_empty()
+    }
+
     pub fn rank(&self) -> Rank {
         let initial_points = self.stats.got_it * 10 + self.stats.hard * 5;
         Rank::from_initial_points(initial_points, self.completed_main * 10)
@@ -251,11 +255,27 @@ impl App {
             return false;
         }
 
-        self.words.clear();
-        self.retry_words.clear();
+        if self.phase == SessionPhase::Retry {
+            self.retry_words = std::mem::take(&mut self.words);
+        } else {
+            self.words.clear();
+        }
         self.index = 0;
         self.show_answer = false;
         self.phase = SessionPhase::Complete;
+        self.stats.combo = 0;
+        true
+    }
+
+    pub fn start_review(&mut self) -> bool {
+        if !self.can_review() {
+            return false;
+        }
+
+        self.words = std::mem::take(&mut self.retry_words);
+        self.index = 0;
+        self.show_answer = false;
+        self.phase = SessionPhase::Retry;
         self.stats.combo = 0;
         true
     }
@@ -430,16 +450,40 @@ mod tests {
         assert_eq!(app.completed(), 1);
         assert_eq!(app.rank(), Rank::S);
         assert!(!app.show_answer());
+        assert!(!app.can_review());
     }
 
     #[test]
-    fn finish_during_retry_discards_remaining_retries() {
+    fn finish_during_main_keeps_only_rated_review_candidates() {
+        let mut app = App::new(vec![word("again"), word("unanswered")]);
+        reveal_and_rate(&mut app, Rating::Again);
+
+        assert!(app.finish());
+        assert!(app.can_review());
+        assert!(app.start_review());
+        assert_eq!(app.phase(), SessionPhase::Retry);
+        assert_eq!(app.retry_remaining(), 1);
+        assert_eq!(app.word().word, "again");
+        assert_eq!(app.completed(), 1);
+    }
+
+    #[test]
+    fn finish_during_retry_keeps_remaining_words_for_resume() {
         let mut app = App::new(vec![word("again")]);
         reveal_and_rate(&mut app, Rating::Again);
         assert_eq!(app.phase(), SessionPhase::Retry);
 
         assert!(app.finish());
         assert_eq!(app.phase(), SessionPhase::Complete);
+        assert!(app.can_review());
+        assert!(app.start_review());
+        assert_eq!(app.phase(), SessionPhase::Retry);
+        assert_eq!(app.word().word, "again");
+        assert_eq!(app.retry_remaining(), 1);
+
+        reveal_and_rate(&mut app, Rating::GotIt);
+        assert_eq!(app.phase(), SessionPhase::Complete);
+        assert!(!app.can_review());
         assert_eq!(app.completed(), 1);
         assert!(!app.finish());
     }
@@ -451,6 +495,7 @@ mod tests {
         assert!(app.finish());
         assert_eq!(app.completed(), 0);
         assert_eq!(app.rank(), Rank::C);
+        assert!(!app.start_review());
     }
 
     #[test]
